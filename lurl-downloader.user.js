@@ -2,14 +2,17 @@
 // @name         lurl.cc / myppt.cc 影片下載器
 // @name:zh-TW   lurl.cc / myppt.cc 影片下載器
 // @namespace    https://github.com/cloudlin/lurl-downloader
-// @version      1.1.0
-// @description  自動年齡驗證、自動密碼填入、一鍵下載 lurl.cc / myppt.cc 影片
-// @description:zh-TW  自動年齡驗證、自動密碼填入、一鍵下載 lurl.cc / myppt.cc 影片
+// @version      1.2.0
+// @description  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
+// @description:zh-TW  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
 // @author       cloudlin
 // @match        *://lurl.cc/*
 // @match        *://myppt.cc/*
 // @grant        GM_download
+// @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
+// @connect      lurl.cc
+// @connect      myppt.cc
 // @license      MIT
 // @downloadURL  https://raw.githubusercontent.com/cloudlin/lurl-downloader/main/lurl-downloader.user.js
 // @updateURL    https://raw.githubusercontent.com/cloudlin/lurl-downloader/main/lurl-downloader.user.js
@@ -31,16 +34,33 @@
 
   const AGE_BUTTON_TEXTS = ["我已年滿", "進入", "確認", "Yes", "Enter"];
 
+  // 密碼錯誤後，lurl 會在表單內插入 type="button" 的歷史密碼按鈕，必須排除
   const SUBMIT_SELECTORS = [
-    "form button",
+    "form button:not([type='button'])",
     "button[type='submit']",
     "input[type='submit']",
   ];
+
+  // 圖片與影片放在 lurl5.lurl.cc、r2lurls.lurl.cc 等子網域，網站本身的圖示則在主網域
+  const MEDIA_HOST_RE = /(^|\.)(lurl|myppt)\.cc$/i;
+  const IMAGE_EXT_RE = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
+
+  const MEDIA_LABELS = { video: "影片", image: "圖片" };
 
   const LOG_PREFIX = "[lurl-downloader]";
 
   function log(...args) {
     console.log(LOG_PREFIX, ...args);
+  }
+
+  // --- 解除右鍵／拖曳封鎖 ---
+  // 網站的 disable_keys.js 用 document.oncontextmenu / ondragstart 擋右鍵和拖曳。
+  // 在 window 的 capture 階段先攔下事件，網站的處理器就不會執行，瀏覽器原生選單得以出現。
+
+  function unlockContextMenu() {
+    for (const type of ["contextmenu", "dragstart"]) {
+      window.addEventListener(type, (e) => e.stopImmediatePropagation(), true);
+    }
   }
 
   // --- 影片 URL 提取 ---
@@ -71,6 +91,57 @@
         // ignore
       }
     }
+    return null;
+  }
+
+  // --- 圖片 URL 提取 ---
+
+  function isMediaImageUrl(url) {
+    try {
+      const u = new URL(url, location.href);
+      return (
+        /^https?:$/.test(u.protocol) &&
+        u.hostname !== location.hostname &&
+        MEDIA_HOST_RE.test(u.hostname) &&
+        IMAGE_EXT_RE.test(u.pathname)
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function findImageUrls() {
+    const urls = [];
+    const add = (url) => {
+      if (url && /^https?:/.test(url) && !urls.includes(url)) urls.push(url);
+    };
+
+    // lurl：圖片不是 <img>，而是由 canvas_img('原圖網址', 'canvas_1', ...) 縮到 1024px 後畫在 <canvas> 上
+    for (const script of document.scripts) {
+      const text = script.textContent;
+      if (!text || !text.includes("canvas_img(")) continue;
+      for (const m of text.matchAll(/canvas_img\(\s*['"]([^'"]+)['"]/g)) {
+        add(new URL(m[1], location.href).href);
+      }
+    }
+    if (urls.length) return urls;
+
+    // 一般 <img> 與預載的圖片（只取媒體子網域上的檔案，排除網站圖示與廣告）
+    for (const img of document.querySelectorAll("img")) {
+      const src = img.currentSrc || img.src;
+      if (isMediaImageUrl(src)) add(src);
+    }
+    for (const link of document.querySelectorAll('link[rel="preload"][as="image"]')) {
+      if (isMediaImageUrl(link.href)) add(link.href);
+    }
+    return urls;
+  }
+
+  function findMedia() {
+    const videoUrl = findVideoUrl();
+    if (videoUrl) return { type: "video", urls: [videoUrl] };
+    const imageUrls = findImageUrls();
+    if (imageUrls.length) return { type: "image", urls: imageUrls };
     return null;
   }
 
@@ -171,61 +242,136 @@
     return false;
   }
 
-  // --- 下載按鈕 ---
+  // --- 檔名 ---
 
   function getFilenameFromUrl(url) {
     try {
-      const pathname = new URL(url).pathname;
-      const filename = pathname.split("/").pop();
+      const filename = new URL(url).pathname.split("/").pop();
       if (filename && filename.includes(".")) return filename;
     } catch (_) {
       // ignore
     }
-    return "video.mp4";
+    return null;
   }
 
-  function injectDownloadButton(videoUrl) {
+  function getShortCode() {
+    const code = location.pathname.split("/").filter(Boolean)[0] || "";
+    return /^[\w-]+$/.test(code) ? code : "";
+  }
+
+  // 影片沿用原檔名；圖片改用「短網址代碼_序號」，多張圖片下載後仍保持原本順序
+  function buildFilenames(media) {
+    if (media.type === "video") {
+      return [getFilenameFromUrl(media.urls[0]) || "video.mp4"];
+    }
+    const code = getShortCode() || "image";
+    const total = media.urls.length;
+    const width = String(total).length;
+    return media.urls.map((url, i) => {
+      const original = getFilenameFromUrl(url) || "";
+      const extMatch = original.match(/\.(\w+)$/);
+      const ext = extMatch ? extMatch[1] : "jpg";
+      const suffix = total > 1 ? "_" + String(i + 1).padStart(width, "0") : "";
+      return `${code}${suffix}.${ext}`;
+    });
+  }
+
+  // --- 下載 ---
+  // 媒體 CDN 必須帶 lurl.cc / myppt.cc 的 Referer，否則回 403
+
+  function downloadWithGM(url, name) {
+    return new Promise((resolve, reject) => {
+      GM_download({
+        url,
+        name,
+        headers: { Referer: location.href },
+        onload: () => resolve(),
+        onerror: (err) => reject(err),
+        ontimeout: () => reject(new Error("timeout")),
+      });
+    });
+  }
+
+  // 備援：GM_download 失敗時（例如瀏覽器 API 模式不帶 Referer），
+  // 改用 GM_xmlhttpRequest 帶 Referer 抓成 Blob，再用 <a download> 存檔
+  function downloadWithXhr(url, name) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        headers: { Referer: location.href },
+        responseType: "blob",
+        onload: (res) => {
+          if (res.status < 200 || res.status >= 300) {
+            reject(new Error("HTTP " + res.status));
+            return;
+          }
+          const objectUrl = URL.createObjectURL(res.response);
+          const a = document.createElement("a");
+          a.href = objectUrl;
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+          resolve();
+        },
+        onerror: (err) => reject(err),
+        ontimeout: () => reject(new Error("timeout")),
+      });
+    });
+  }
+
+  async function downloadFile(url, name) {
+    try {
+      await downloadWithGM(url, name);
+    } catch (err) {
+      log("GM_download 失敗，改用 GM_xmlhttpRequest:", err);
+      await downloadWithXhr(url, name);
+    }
+  }
+
+  // --- 下載按鈕 ---
+
+  function injectDownloadButton(media) {
     if (document.getElementById("lurl-download-btn")) return;
 
-    const filename = getFilenameFromUrl(videoUrl);
+    const names = buildFilenames(media);
+    const count = media.urls.length;
+    const label =
+      "⬇ 下載" + MEDIA_LABELS[media.type] + (count > 1 ? `（${count} 張）` : "");
 
     const btn = document.createElement("button");
     btn.id = "lurl-download-btn";
-    btn.textContent = "⬇ 下載影片";
-    btn.title = filename;
+    btn.dataset.mediaType = media.type;
+    btn.textContent = label;
+    btn.title = names.join("\n");
 
-    btn.addEventListener("click", () => {
-      btn.textContent = "⏳ 下載中...";
+    btn.addEventListener("click", async () => {
       btn.disabled = true;
+      let failed = 0;
 
-      log("開始下載:", videoUrl);
-      log("檔名:", filename);
-      log("Referer:", location.href);
+      for (let i = 0; i < count; i++) {
+        btn.textContent = count > 1 ? `⏳ 下載中 ${i + 1}/${count}` : "⏳ 下載中...";
+        log("開始下載:", media.urls[i], "→", names[i]);
+        try {
+          await downloadFile(media.urls[i], names[i]);
+        } catch (err) {
+          failed++;
+          log("下載失敗:", media.urls[i], err);
+        }
+      }
 
-      GM_download({
-        url: videoUrl,
-        name: filename,
-        headers: { Referer: location.href },
-        onload: () => {
-          log("下載完成");
-          btn.textContent = "✅ 下載完成";
-          setTimeout(() => {
-            btn.textContent = "⬇ 下載影片";
-            btn.disabled = false;
-          }, 3000);
-        },
-        onerror: (err) => {
-          log("GM_download 失敗:", err);
-          // fallback: 開新分頁讓使用者右鍵另存
-          btn.textContent = "⬇ 下載影片";
-          btn.disabled = false;
-          window.open(videoUrl, "_blank");
-        },
-      });
+      log(failed ? `${failed} 個檔案下載失敗` : "下載完成");
+      btn.textContent = failed ? `⚠️ ${failed} 個檔案下載失敗` : "✅ 下載完成";
+      setTimeout(() => {
+        btn.textContent = label;
+        btn.disabled = false;
+      }, 3000);
     });
 
     document.body.appendChild(btn);
-    log("下載按鈕已注入");
+    log(`下載按鈕已注入（${MEDIA_LABELS[media.type]} ${count} 個）`);
   }
 
   // --- 狀態通知 ---
@@ -266,9 +412,15 @@
       transition: background 0.2s, transform 0.1s;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
+    #lurl-download-btn[data-media-type="image"] {
+      background: #059669;
+    }
     #lurl-download-btn:hover:not(:disabled) {
       background: #1d4ed8;
       transform: translateY(-1px);
+    }
+    #lurl-download-btn[data-media-type="image"]:hover:not(:disabled) {
+      background: #047857;
     }
     #lurl-download-btn:active:not(:disabled) {
       transform: translateY(0);
@@ -307,22 +459,22 @@
       showNotification("已自動嘗試密碼", 2000);
     }
 
-    // 第三步：監聽影片元素出現
-    const videoUrl = findVideoUrl();
-    if (videoUrl) {
-      log("直接找到影片 URL:", videoUrl);
-      injectDownloadButton(videoUrl);
+    // 第三步：找影片或圖片
+    const media = findMedia();
+    if (media) {
+      log(`直接找到${MEDIA_LABELS[media.type]}:`, media.urls);
+      injectDownloadButton(media);
       return;
     }
 
-    // 使用 MutationObserver 等待影片元素動態載入
-    log("等待影片元素載入...");
+    // 使用 MutationObserver 等待影片或圖片動態載入
+    log("等待影片或圖片載入...");
     const observer = new MutationObserver(() => {
-      const url = findVideoUrl();
-      if (url) {
-        log("偵測到影片 URL:", url);
+      const found = findMedia();
+      if (found) {
+        log(`偵測到${MEDIA_LABELS[found.type]}:`, found.urls);
         observer.disconnect();
-        injectDownloadButton(url);
+        injectDownloadButton(found);
       }
     });
 
@@ -336,11 +488,13 @@
     // 30 秒超時
     setTimeout(() => {
       observer.disconnect();
-      if (!findVideoUrl()) {
-        log("30 秒內未偵測到影片");
+      if (!findMedia()) {
+        log("30 秒內未偵測到影片或圖片");
       }
     }, 30000);
   }
+
+  unlockContextMenu();
 
   // 頁面載入後延遲執行，確保 DOM 穩定
   if (document.readyState === "loading") {

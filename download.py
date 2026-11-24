@@ -27,6 +27,22 @@ SUPPORTED_DOMAINS = ["lurl.cc", "myppt.cc"]
 
 PASSWORD_SELECTORS = ["input#password", "input#pasahaicsword"]
 
+AGE_CONFIRM_SELECTORS = [
+    "#confirmOver18",
+    "button:has-text('我已年滿')",
+    "button:has-text('進入')",
+    "button:has-text('確認')",
+    "button:has-text('Yes')",
+    "button:has-text('Enter')",
+]
+
+# 會蓋住整個頁面、攔截點擊的廣告層（例如 Google 插頁廣告）
+AD_OVERLAY_SELECTORS = [
+    "#ats-interstitial-root",
+    "#ats-interstitial-container",
+    "iframe[id^='google_ads_iframe']",
+]
+
 VIDEO_SELECTORS = [
     ".vjs-tech source",
     "#video source",
@@ -84,32 +100,47 @@ def extract_password_from_page(page) -> str | None:
     return None
 
 
+def remove_ad_overlays(page) -> None:
+    """移除會遮擋頁面、攔截點擊的廣告層"""
+    try:
+        removed = page.evaluate(
+            """(selectors) => {
+                let n = 0;
+                for (const s of selectors) {
+                    document.querySelectorAll(s).forEach(el => { el.remove(); n++; });
+                }
+                return n;
+            }""",
+            AD_OVERLAY_SELECTORS,
+        )
+        if removed:
+            print(f"  移除 {removed} 個廣告遮罩")
+    except Exception as e:
+        print(f"  移除廣告遮罩失敗: {e}")
+
+
+def safe_click(element) -> None:
+    """點擊元素；若被其他元素（如廣告）攔截，改用 JS 直接觸發 click"""
+    try:
+        element.click(timeout=5000)
+    except Exception:
+        print("  點擊被攔截，改用 JS 觸發")
+        element.evaluate("el => el.click()")
+
+
 def handle_age_verification(page) -> None:
     """處理年齡驗證對話框"""
+    remove_ad_overlays(page)
     try:
-        buttons = page.query_selector_all("button")
-        if len(buttons) == 13:
-            print("  偵測到年齡驗證，點擊確認...")
-            buttons[1].click()
-            page.wait_for_timeout(2000)
-            return
-
-        # 嘗試尋找常見的年齡確認按鈕
-        for selector in [
-            "button:has-text('我已年滿')",
-            "button:has-text('進入')",
-            "button:has-text('確認')",
-            "button:has-text('Yes')",
-            "button:has-text('Enter')",
-        ]:
+        for selector in AGE_CONFIRM_SELECTORS:
             btn = page.query_selector(selector)
             if btn and btn.is_visible():
                 print(f"  點擊年齡驗證按鈕: {selector}")
-                btn.click()
+                safe_click(btn)
                 page.wait_for_timeout(2000)
                 return
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"  年齡驗證處理失敗: {e}")
 
 
 def find_password_input(page):
@@ -127,13 +158,15 @@ def submit_password(page, password: str) -> bool:
     if not password_input:
         return True  # 沒有密碼框，視為成功
 
+    remove_ad_overlays(page)
     print(f"  填入密碼: {password}")
     password_input.fill(password)
 
     # 尋找提交按鈕
     submitted = False
     for selector in [
-        "form button",
+        # 密碼錯誤後，lurl 會在表單內插入 type="button" 的歷史密碼按鈕，必須排除
+        "form button:not([type='button'])",
         "button[type='submit']",
         "input[type='submit']",
         "button:has-text('立即解密')",
@@ -143,7 +176,7 @@ def submit_password(page, password: str) -> bool:
     ]:
         btn = page.query_selector(selector)
         if btn and btn.is_visible():
-            btn.click()
+            safe_click(btn)
             submitted = True
             break
 
@@ -232,7 +265,8 @@ def phase2_playwright(url: str, password: str | None = None) -> str | None:
             print("  等待影片元素載入...")
             for selector in VIDEO_SELECTORS:
                 try:
-                    page.wait_for_selector(selector, timeout=10000)
+                    # <source> 不會被渲染，必須用 attached，預設的 visible 會等到逾時
+                    page.wait_for_selector(selector, timeout=10000, state="attached")
                     element = page.query_selector(selector)
                     if element:
                         src = element.get_attribute("src")
@@ -324,7 +358,7 @@ def phase3_playwright_headed(url: str, password: str | None = None) -> str | Non
             print("  等待影片載入（最多 30 秒）...")
             for selector in VIDEO_SELECTORS:
                 try:
-                    page.wait_for_selector(selector, timeout=15000)
+                    page.wait_for_selector(selector, timeout=15000, state="attached")
                     element = page.query_selector(selector)
                     if element:
                         src = element.get_attribute("src")
