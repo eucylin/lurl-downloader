@@ -57,14 +57,14 @@ python download.py https://myppt.cc/XXXXX -p 1234
 
 1. 安裝完成後，開啟任何 `lurl.cc/*` 或 `myppt.cc/*` 頁面，腳本會自動執行
 2. 年齡驗證 — 自動點擊確認按鈕（不需操作）
-3. 密碼保護 — 自動從頁面提取日期並填入密碼（不需操作）
+3. 密碼保護 — 自動從頁面提取日期並填入密碼（不需操作）。lurl 解鎖後網址會變成 `lurlcdn.cc/d/短網址代碼`，腳本在這個網域也會執行
 4. 內容載入後，右下角出現下載按鈕：影片是藍色「下載影片」，圖片是綠色「下載圖片（N 張）」
 5. 點擊按鈕即可下載。多張圖片會依序下載，檔名為「短網址代碼_序號」（例如 `MgGoU_1.jpeg`），保留原本順序
 
 ### 注意事項
 
 - 密碼不一定是日期，自動密碼失敗時需手動輸入
-- 影片與圖片的 CDN 都必須帶 lurl.cc / myppt.cc 的 Referer，否則回 403。腳本優先用 Tampermonkey 的 `GM_download` 帶入 Referer；失敗時改用 `GM_xmlhttpRequest` 帶 Referer 下載後存檔
+- 影片與圖片的 CDN 都必須帶 lurl.cc / myppt.cc（或 lurlcdn.cc）的 Referer，否則回 403。腳本優先用 Tampermonkey 的 `GM_download` 帶入 Referer；失敗時改用 `GM_xmlhttpRequest` 帶 Referer 下載後存檔
 - 一次下載多張圖片時，瀏覽器可能會詢問是否允許此網站下載多個檔案，請選擇允許
 
 ## 架構

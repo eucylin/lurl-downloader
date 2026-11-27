@@ -26,7 +26,17 @@ lurl.cc / myppt.cc 影片下載工具。用 Python 從 lurl.cc 和 myppt.cc 頁�
 - myppt.cc 有額外影片元素 `#my_video_html5_api`
 - 密碼提交按鈕在 `<form>` 內，lurl 文字為「立即解密」，myppt 為「送出」（2026-11 確認）
 - 頁面下方「其他資訊」會寫「檔案類型：影片 / 圖片」
-- 不存在或過期的短網址會被導到 `/expired.html`
+- 不存在的短網址會被導到 `/expired.html`；lurl 過期的短網址會先回 200，再由 `<head>` 的 inline script 用 JS 轉到 `/news.html?article=N`（N 隨機）
+
+### 密碼解鎖後轉到 lurlcdn.cc（lurl.cc，2026-11）
+
+- 密碼頁的 inline script 有 `var lurl_d_url = "/d/短碼"`（後台開關沒開或已過期時是空字串）
+- 送出密碼是 AJAX `POST /session.php`。成功後依情況二選一：直接把內容塞進 `#unlock_content`（不換頁），或 `location.replace(lurl_d_url)` 換頁
+- 換頁流程：`lurl.cc/d/短碼` → 302 → `lurlcdn.cc/d/短碼?k=<token>` → 頁面再用 `history.replaceState` 把網址改成 `lurlcdn.cc/d/短碼`
+- 未解鎖時 `lurl.cc/d/短碼` 302 回 `/短碼`，`lurlcdn.cc/d/短碼` 302 回 `https://lurl.cc/短碼`；`lurlcdn.cc` 其他路徑一律 301 回 `lurl.cc`
+- `mypptcdn.cc` 也存在（301 回 `myppt.cc`），但 myppt 目前沒有 `/d/` 路徑（`myppt.cc/d/X` 會被當成不存在的短碼）
+- 媒體 CDN 接受 `lurlcdn.cc` 的 Referer
+- UserScript 的 `@match` 必須包含 `lurlcdn.cc`，否則解鎖後的內容頁不會執行腳本；檔名用的短碼要跳過路徑開頭的 `d`
 
 ### 圖片貼文（lurl.cc）
 

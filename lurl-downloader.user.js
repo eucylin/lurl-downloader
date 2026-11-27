@@ -2,12 +2,15 @@
 // @name         lurl.cc / myppt.cc 影片下載器
 // @name:zh-TW   lurl.cc / myppt.cc 影片下載器
 // @namespace    https://github.com/cloudlin/lurl-downloader
-// @version      1.2.0
+// @version      1.2.1
 // @description  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
 // @description:zh-TW  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
 // @author       cloudlin
 // @match        *://lurl.cc/*
 // @match        *://myppt.cc/*
+// lurl 輸入密碼後會轉到 lurlcdn.cc/d/短碼 顯示內容；mypptcdn.cc 是 myppt 對應的網域，先一併涵蓋
+// @match        *://lurlcdn.cc/*
+// @match        *://mypptcdn.cc/*
 // @grant        GM_download
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
@@ -254,8 +257,10 @@
     return null;
   }
 
+  // 網址可能是 /短碼，或解鎖後的 /d/短碼（lurlcdn.cc）
   function getShortCode() {
-    const code = location.pathname.split("/").filter(Boolean)[0] || "";
+    const parts = location.pathname.split("/").filter(Boolean);
+    const code = (parts[0] === "d" ? parts[1] : parts[0]) || "";
     return /^[\w-]+$/.test(code) ? code : "";
   }
 
@@ -277,7 +282,7 @@
   }
 
   // --- 下載 ---
-  // 媒體 CDN 必須帶 lurl.cc / myppt.cc 的 Referer，否則回 403
+  // 媒體 CDN 必須帶 lurl.cc / myppt.cc 的 Referer，否則回 403（lurlcdn.cc 的 Referer 也接受）
 
   function downloadWithGM(url, name) {
     return new Promise((resolve, reject) => {

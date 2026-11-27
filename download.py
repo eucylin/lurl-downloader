@@ -23,7 +23,8 @@ HEADERS = {
     "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-SUPPORTED_DOMAINS = ["lurl.cc", "myppt.cc"]
+# lurlcdn.cc / mypptcdn.cc：解鎖後的內容頁網域（lurlcdn.cc/d/短碼），未解鎖時會轉回主網域
+SUPPORTED_DOMAINS = ["lurl.cc", "myppt.cc", "lurlcdn.cc", "mypptcdn.cc"]
 
 PASSWORD_SELECTORS = ["input#password", "input#pasahaicsword"]
 
