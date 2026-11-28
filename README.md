@@ -51,7 +51,7 @@ python download.py https://myppt.cc/XXXXX -p 1234
 ### 安裝
 
 1. 安裝 [Tampermonkey](https://www.tampermonkey.net/) 瀏覽器擴充功能（支援 Chrome / Firefox / Edge）
-2. 點擊 [`lurl-downloader.user.js`](https://raw.githubusercontent.com/cloudlin/lurl-downloader/main/lurl-downloader.user.js) 安裝腳本，或手動複製檔案內容貼到 Tampermonkey 的新腳本中
+2. 點擊 [`lurl-downloader.user.js`](https://raw.githubusercontent.com/eucylin/lurl-downloader/master/lurl-downloader.user.js) 安裝腳本，或手動複製檔案內容貼到 Tampermonkey 的新腳本中
 
 ### 使用流程
 

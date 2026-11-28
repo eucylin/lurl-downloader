@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         lurl.cc / myppt.cc 影片下載器
-// @name:zh-TW   lurl.cc / myppt.cc 影片下載器
+// @name         ⬇️2026 LURL / MyPPT 影片下載器
+// @name:zh-TW   ⬇️2026 LURL / MyPPT 影片下載器
 // @namespace    https://github.com/cloudlin/lurl-downloader
 // @version      1.2.1
 // @description  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
@@ -17,8 +17,8 @@
 // @connect      lurl.cc
 // @connect      myppt.cc
 // @license      MIT
-// @downloadURL  https://raw.githubusercontent.com/cloudlin/lurl-downloader/main/lurl-downloader.user.js
-// @updateURL    https://raw.githubusercontent.com/cloudlin/lurl-downloader/main/lurl-downloader.user.js
+// @downloadURL  https://raw.githubusercontent.com/eucylin/lurl-downloader/master/lurl-downloader.user.js
+// @updateURL    https://raw.githubusercontent.com/eucylin/lurl-downloader/master/lurl-downloader.user.js
 // ==/UserScript==
 
 (function () {
