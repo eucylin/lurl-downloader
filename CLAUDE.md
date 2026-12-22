@@ -43,7 +43,15 @@ lurl.cc / myppt.cc 影片下載工具。用 Python 從 lurl.cc 和 myppt.cc 頁�
 - 圖片不是 `<img>`，而是 `/js/canvas_img.js` 的 `canvas_img('原圖網址', 'canvas_1', '0')` 載入原圖後，縮到最大 1024px 畫在 `<canvas id="canvas_N">` 上
 - 原圖網址可從 inline script 的 `canvas_img('...')` 依序取出，`<head>` 的 `<link rel="preload" as="image">` 也有一份
 - 原圖放在 `lurl5.lurl.cc`、`lurl6.lurl.cc`、`r2lurls.lurl.cc` 等子網域，解析度約為 canvas 的 3 倍
-- myppt.cc 沒有載入 `canvas_img.js`，圖片頁可能是一般 `<img>`（尚未用實際的 myppt 圖片頁驗證）
+
+### 圖片貼文（myppt.cc，2026-12 確認）
+
+- 原圖網址不在 HTML 裡：頁面用 AJAX 取得網址後，以 `new Image()` 載入並畫到 `<canvas>`（`/js/ajax_vi.js`、`/js/img2_view.js`）
+- 多張：`mimg_load(網域, token)` → `POST /js/ajax_url2.php` → `{"type":"SUCCESS","urls":[...]}`，畫在 `#mimg_list canvas.mimg_canvas`
+- 單張：`ghfjtkjvf_img(網域, token)` → `POST /js/ajax_url.php` → `url`，畫在 `canvas#canvas`（只用模擬頁測過，尚未用實際頁面驗證）
+- 原圖放在 `mplimit.myppt.cc`、`mplimit2.myppt.cc`、`mpr9.myppt.cc`、`mpr10.myppt.cc` 等子網域
+- UserScript 用 `PerformanceObserver`（resource）取得已載入的原圖網址，不依賴網站混淆過的函式名稱
+- 多張圖的 `startTime` 會相同，載入紀錄的順序不可靠，所以再重送一次 `ajax_url2.php` 取得順序（參數名 `yapbjzrlos`、`bvmivporym` 是混淆名稱，網站可能會改；失敗時退回載入順序，仍可下載）
 
 ### 右鍵／拖曳封鎖（兩站共用）
 

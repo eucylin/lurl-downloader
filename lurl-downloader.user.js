@@ -2,7 +2,7 @@
 // @name         ⬇️2026 LURL / MyPPT 影片下載器
 // @name:zh-TW   ⬇️2026 LURL / MyPPT 影片下載器
 // @namespace    https://github.com/cloudlin/lurl-downloader
-// @version      1.2.1
+// @version      1.2.2
 // @description  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
 // @description:zh-TW  自動年齡驗證、自動密碼填入、解除右鍵封鎖，一鍵下載 lurl.cc / myppt.cc 影片與圖片
 // @author       cloudlin
@@ -113,6 +113,62 @@
     }
   }
 
+  // myppt：圖片網址由 AJAX 取得後直接畫到 <canvas>，DOM 裡找不到，只能從瀏覽器的資源載入紀錄取得
+  const loadedImageUrls = [];
+  let onImageLoaded = null;
+
+  function watchLoadedImages() {
+    if (typeof PerformanceObserver === "undefined") return;
+    new PerformanceObserver((list) => {
+      let added = false;
+      for (const { name } of list.getEntries()) {
+        if (isMediaImageUrl(name) && !loadedImageUrls.includes(name)) {
+          loadedImageUrls.push(name);
+          added = true;
+        }
+      }
+      if (added && onImageLoaded) onImageLoaded();
+    }).observe({ type: "resource", buffered: true });
+  }
+
+  function findMypptCanvasUrls() {
+    // 多張：#mimg_list 內每張圖一個 canvas；單張：canvas#canvas
+    const count =
+      document.querySelectorAll("#mimg_list canvas").length ||
+      document.querySelectorAll("canvas#canvas").length;
+    // 等全部圖片載入完才回傳，避免漏抓
+    return count && loadedImageUrls.length >= count ? [...loadedImageUrls] : [];
+  }
+
+  // 多張圖片幾乎同時開始載入，載入紀錄的順序不可靠，
+  // 所以重送一次頁面的 mimg_load(網域, token) 請求取得正確順序；失敗就維持原順序
+  async function sortMypptUrls(urls) {
+    if (urls.length < 2 || !document.getElementById("mimg_list")) return urls;
+    try {
+      const code = [...document.scripts].map((s) => s.textContent).join("\n");
+      const call = code.match(/mimg_load\(\s*([\w$]+)\s*,\s*([\w$]+)\s*\)/);
+      const valueOf = (name) =>
+        code.match(
+          new RegExp("var\\s+" + name.replace(/\$/g, "\\$&") + "\\s*=\\s*['\"]([^'\"]+)")
+        )[1];
+      const res = await fetch(new URL("/js/ajax_url2.php", location.origin).href, {
+        method: "POST",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+        body: new URLSearchParams({
+          yapbjzrlos: valueOf(call[1]),
+          bvmivporym: valueOf(call[2]),
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      const order = (await res.json()).urls;
+      const rank = (url) => (order.includes(url) ? order.indexOf(url) : order.length);
+      return [...urls].sort((a, b) => rank(a) - rank(b));
+    } catch (err) {
+      log("無法取得圖片順序，改用載入順序:", err);
+      return urls;
+    }
+  }
+
   function findImageUrls() {
     const urls = [];
     const add = (url) => {
@@ -128,6 +184,9 @@
       }
     }
     if (urls.length) return urls;
+
+    const canvasUrls = findMypptCanvasUrls();
+    if (canvasUrls.length) return canvasUrls;
 
     // 一般 <img> 與預載的圖片（只取媒體子網域上的檔案，排除網站圖示與廣告）
     for (const img of document.querySelectorAll("img")) {
@@ -338,7 +397,8 @@
 
   // --- 下載按鈕 ---
 
-  function injectDownloadButton(media) {
+  async function injectDownloadButton(media) {
+    if (media.type === "image") media.urls = await sortMypptUrls(media.urls);
     if (document.getElementById("lurl-download-btn")) return;
 
     const names = buildFilenames(media);
@@ -474,14 +534,20 @@
 
     // 使用 MutationObserver 等待影片或圖片動態載入
     log("等待影片或圖片載入...");
-    const observer = new MutationObserver(() => {
+    const stop = () => {
+      observer.disconnect();
+      onImageLoaded = null;
+    };
+    const check = () => {
       const found = findMedia();
       if (found) {
         log(`偵測到${MEDIA_LABELS[found.type]}:`, found.urls);
-        observer.disconnect();
+        stop();
         injectDownloadButton(found);
       }
-    });
+    };
+    const observer = new MutationObserver(check);
+    onImageLoaded = check;
 
     observer.observe(document.body, {
       childList: true,
@@ -490,7 +556,7 @@
       attributeFilter: ["src"],
     });
 
-    // 30 秒超時
+    // 30 秒後停止監看 DOM；圖片載入監聽保留，網速慢或原圖很大時仍會出現按鈕
     setTimeout(() => {
       observer.disconnect();
       if (!findMedia()) {
@@ -500,6 +566,7 @@
   }
 
   unlockContextMenu();
+  watchLoadedImages();
 
   // 頁面載入後延遲執行，確保 DOM 穩定
   if (document.readyState === "loading") {
